@@ -96,6 +96,8 @@ def main():
     ap.add_argument("--out", help="folder for the published clone (default: a new temporary folder)")
     ap.add_argument("--push", action="store_true", help="push after a successful verification")
     ap.add_argument("--force", action="store_true", help="force-push (only after a rewrite of the published history)")
+    ap.add_argument("--discard-remote-commits", action="store_true", help="with --force: allow deleting commits that exist "
+                    "only on the published repository (contributors' merged work) - only with the owner's agreement")
     ap.add_argument("--create", choices=["public", "private"], help="create the GitHub repository if it does not exist")
     ap.add_argument("--author-name", help="author / committer name for every published commit (default: config "
                     "'author_name', else the names are kept as committed)")
@@ -229,6 +231,18 @@ def main():
         gh("repo", "create", repo, f"--{a.create}", "--description", cfg.get("description", ""))
     url = f"https://github.com/{full}"
     run(["git", "remote", "add", "origin", url + ".git"], cwd=out)
+    # commits on the published repository that are not in this source (e.g. merged pull requests of contributors): a
+    # normal push is rejected and a force-push would delete them - stop and say which they are
+    if run(["git", "fetch", "-q", "origin", "main"], cwd=out, check=False).returncode == 0:
+        remote_only = run(["git", "log", "--format=%h %an: %s", "HEAD..FETCH_HEAD"], cwd=out).stdout.strip()
+        if remote_only:
+            print(f"the published repository has commits that are not in {branch} (merged pull requests?):\n{remote_only}")
+            if not a.force:
+                sys.exit("nothing pushed: bring these commits into the source first (references/08-git-publishing.md, "
+                         "'Accepting contributions'), then publish again")
+            if not a.discard_remote_commits:
+                sys.exit("nothing pushed: --force would DELETE the commits above; add --discard-remote-commits only if the "
+                         "owner has agreed to lose them")
     print(f"[6] push to {url}{' (force)' if a.force else ''}")
     run(["git", "push", "-u", "origin", "main"] + (["--force"] if a.force else []), cwd=out, capture=False)
     print(f"\npublished {url} - main = {run(['git', 'rev-parse', '--short', 'HEAD'], cwd=out).stdout.strip()} (from {branch} {head}), pack {pack}")

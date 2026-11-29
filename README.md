@@ -75,6 +75,14 @@ them, never invent proprietary data, and carry an independence note.
 Nothing produced with this skill is released for manufacture; the FE and analytical checks are concept-level engineering
 with stated limits.
 
+## Contributing
+
+Contributions are welcome: lessons and case studies from your own reconstruction projects, bug fixes, new guards and
+checks, other toolchains, platform fixes and clearer wording. Fork, branch, run the checks and open a pull request -
+see [CONTRIBUTING.md](CONTRIBUTING.md). Every pull request runs the self-tests and the example project chain
+automatically. Please follow the [code of conduct](CODE_OF_CONDUCT.md), and never include proprietary data or
+third-party documents.
+
 ## Licence
 
-MIT - see `LICENSE`.
+MIT - see `LICENSE`. Contributions are accepted under the same licence.

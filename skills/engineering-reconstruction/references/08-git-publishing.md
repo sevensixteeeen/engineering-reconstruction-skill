@@ -77,6 +77,26 @@ ask before `--push`.** Creating a public repository is an outward-facing, hard-t
 Requirements: git, `git-filter-repo` (pip / uv) in the interpreter that runs the script, and `gh auth login` for the
 noreply address and the push.
 
+## Accepting contributions
+
+A public repository lets anyone fork it, open issues and send pull requests; the owner reviews and merges. Add a
+CONTRIBUTING.md (what fits, the ground rules - no proprietary data, no third-party documents - and the checks to run), a
+pull-request template that asks what was and was NOT tested, and a CI workflow that runs the self-tests and the example
+chain on every pull request.
+
+The publish script rewrites history from the source repository, so a merged pull request exists only on the published
+repository. Before pushing, the script fetches the published `main`; if it has commits the source does not, it lists
+them and stops - a normal push would be rejected, and `--force` would delete the contributors' work (it then also needs
+`--discard-remote-commits`, which is only for the owner's explicit agreement). Pick one way of working once
+contributions start:
+
+1. **The published repository becomes the source** (recommended for an active public project): clone it, work there,
+   push normally; stop publishing from the monorepo (keep its folder as the frozen origin or remove it).
+2. **The monorepo stays the source**: bring each merged pull request back into the project folder (apply the PR's diff,
+   commit it with the contributor credited, e.g. a `Co-authored-by:` trailer), then publish. The rewritten history then
+   differs from the merged one, so the published history needs a rewrite - only with the owner's agreement and with the
+   contributors told. This does not scale beyond occasional contributions.
+
 ## Case studies (worked example: the W16 reconstruction)
 
 - **Exports inside an old commit.** The STEP / STL export folders were git-ignored after a milestone, but they were still
