@@ -57,6 +57,11 @@ a("shaft_dia", P.bore_dia - P.shaft_clearance, "mm", "CALC", "bore_dia - shaft_c
 a("shaft_length", 160.0, "mm", "EST", "example: shaft protrudes 20 mm at each end")
 a("design_load_n", 20000.0, "N", "EST", "example: axial design load on the shaft end face")
 
+# ------------------------------------------------------------------ acceptance criteria (decisions of the user)
+# A criterion is a decision: until the user has decided it, keep it EST with "provisional - user decides (D-xxx open)"
+# and the report says so.  Never write the user's name on a criterion they did not choose.
+a("shaft_yield_factor_min", 1.5, "-", "EST", "example criterion: yield / nominal stress >= 1.5 - provisional, user decides (D-00x open)")
+
 # ------------------------------------------------------------------ materials (cite data; hot strength where it matters)
 MATERIALS = {
     # name: E MPa, nu, yield MPa, fatigue MPa (fully reversed, at temperature T_ref), T_ref degC, source

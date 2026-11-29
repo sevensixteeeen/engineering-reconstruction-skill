@@ -28,8 +28,9 @@ Two copies of the kinematics will disagree.
 ## Caching
 
 Expensive solids (castings, heads, housings) go through `cache.cached(name, builder, files=[...])` (template): the BREP
-cache key is a hash of params.py plus the listed source modules, so stale geometry is never reused, and old versions are
-deleted. Any change to params.py or a listed module rebuilds the solid on the next call.
+cache key is a hash of params.py plus the listed source modules, so stale geometry is never reused, and older versions of
+exactly that solid are deleted (matched by `<name>_<12 hex>.brep`, so `piston` never deletes `piston_pin_*`). Any change to
+params.py or a listed module rebuilds the solid on the next call.
 
 ## Kernel habits (OpenCascade via build123d)
 

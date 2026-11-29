@@ -27,6 +27,13 @@ Do not ask about things with a conventional default; decide them, say so, and mo
 - Time-box studies that may not converge ("one day, scratchpad only") and report the result even if it is "not feasible".
 - After each step update PROGRESS.md; the user should be able to stop at any point and resume later.
 
+## When the user cannot be asked
+
+Unattended or headless work (a scheduled run, a test, a session the user left running) does not move a decision to you.
+Take the conservative option, record it as "provisional - EST, pending the user's decision (D-xxx open)" with the
+alternatives and their numbers, mark criteria and results that depend on it as provisional in the report, and put these
+items first in the hand-over. Do not push, publish, delete, rewrite history or start a multi-hour job.
+
 ## Long runs and pushes are the user's call
 
 - Before a long run: the command, expected duration and RAM, what to close, what to check afterwards, what to send back.

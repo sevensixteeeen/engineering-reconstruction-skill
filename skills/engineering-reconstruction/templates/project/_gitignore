@@ -3,10 +3,15 @@ __pycache__/
 *.pyc
 .cache/
 
-# large generated exports - regenerate them (tools/regen_runner.py stages.json)
-13_EXPORTS_STEP/
-14_EXPORTS_STL_3MF/
+# large generated exports - regenerate them (tools/regen_runner.py stages.json); the folder READMEs stay
+13_EXPORTS_STEP/*
+!13_EXPORTS_STEP/README.md
+14_EXPORTS_STL_3MF/*
+!14_EXPORTS_STL_3MF/README.md
 06_ASSEMBLIES/step/
+
+# superseded FE results (fe_guards.run_cases moves an old result aside when a re-run fails)
+*.stale.json
 
 # logs of regeneration runs
 regen_logs*/

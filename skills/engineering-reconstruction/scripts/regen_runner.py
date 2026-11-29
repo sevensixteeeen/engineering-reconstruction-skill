@@ -17,18 +17,23 @@ Copy this file into the project's tools/ folder and describe the stages in a JSO
 "args" runs with the same Python interpreter as this runner; "exec" runs any program.  Paths are relative to the folder
 that holds the JSON file (the project root).
 
-What it records (logs/summary.json, rewritten after every stage): command, exit code, minutes, peak RAM of the whole
-process tree (needs psutil; otherwise null), free RAM before the stage, log file, git commit of the project.  The
-summary ends with "complete": true only when every selected stage exited 0.
+What it records: every run gets its own folder logs/<run_id>/ with one log per stage and summary.json (rewritten after
+every stage: command, exit code, minutes, peak RAM of the whole process tree - needs psutil, otherwise null - free RAM
+before the stage, git commit with '+uncommitted' if the tree is dirty); logs/summary.json is a copy of the latest run and
+logs/history.jsonl gets one line per run, so a partial run never loses the figures of the full run.  "complete": true
+only when every selected stage exited 0.
+
+Per-stage options: "min_free_gb" (refuse to START the stage with less free RAM), "max_gb" (KILL the stage when its
+process tree grows beyond this - min_free_gb alone cannot stop a stage that starts fine and then pages), "timeout_min".
 
     python tools/regen_runner.py stages.json                 # all stages
     python tools/regen_runner.py stages.json --list          # show the stages and exit
     python tools/regen_runner.py stages.json --from fe_part  # partial regeneration: this stage and every later one
     python tools/regen_runner.py stages.json --only cad --only render
 
-Exit codes: 0 all selected stages passed; the failing stage's exit code (or 1) if one failed; 4 a stage was refused
-because less RAM was free than its min_free_gb (nothing is started on a machine that would page); 5 another run holds
-the lock.  Run it from your own terminal (not as a background job of an assistant session), with nothing else heavy
+Exit codes: 0 all selected stages exited 0 (the stages ran - the report's statuses are a separate question); the failing
+stage's exit code (or 1) if one failed; 4 a stage was refused because less RAM was free than its min_free_gb; 5 another
+run holds the lock; 6 a stage was killed by its max_gb or timeout_min.  Run it from your own terminal (not as a background job of an assistant session), with nothing else heavy
 open.  On Windows the runner asks the OS not to sleep while it runs (SetThreadExecutionState - no setting is changed and
 the request ends with the process); on macOS wrap it in `caffeinate -i`, on Linux in `systemd-inhibit`.
 """
@@ -110,8 +115,8 @@ def run_stage(i, st, root, logs, py, env, summary, write):
     if need and avail is None:
         print(f"note: psutil not installed - cannot check the {need} GB free-RAM requirement of {name}", flush=True)
     print(f"[{time.strftime('%H:%M:%S')}] {i:02d} {name}: {' '.join(cmd)}", flush=True)
-    t0, peak = time.time(), 0
-    timeout = st.get("timeout_min")
+    t0, peak, killed = time.time(), 0, None
+    timeout, cap = st.get("timeout_min"), st.get("max_gb")
     with open(log, "w", encoding="utf-8") as fh:
         fh.write(f"# {' '.join(cmd)}\n# started {rec['started']}, free RAM {rec['free_gb_before']} GB\n")
         fh.flush()
@@ -124,16 +129,31 @@ def run_stage(i, st, root, logs, py, env, summary, write):
                     peak = max(peak, rss)
                 except psutil.Error:
                     pass
+                if cap and peak > cap * 2**30:
+                    killed = f"RAM cap: peak {peak / 2**30:.2f} GB > max_gb {cap}"
             if timeout and time.time() - t0 > timeout * 60:
+                killed = f"timeout_min {timeout} exceeded"
+            if killed:
+                for c in (pp.children(recursive=True) if pp is not None else []):
+                    try:
+                        c.kill()
+                    except psutil.Error:
+                        pass
                 p.kill()
-                fh.write(f"\nKILLED by regen_runner: timeout_min {timeout} exceeded\n")
+                fh.write(f"\nKILLED by regen_runner: {killed}\n")
                 break
             time.sleep(1.0)
         code = p.wait()
-    rec.update(exit=code, minutes=round((time.time() - t0) / 60, 2), peak_gb=round(peak / 2**30, 2) if pp is not None else None)
+    if killed:
+        code = 6
+    rec.update(exit=code, minutes=round((time.time() - t0) / 60, 2), peak_gb=round(peak / 2**30, 2) if pp is not None else None,
+               killed=killed)
+    if pp is not None and avail is not None and peak / 2**30 > 0.9 * avail:
+        rec["paging_risk"] = f"peak {peak / 2**30:.2f} GB was > 90 % of the {avail:.2f} GB free at the start - set min_free_gb / max_gb"
+        print(f"           WARNING {rec['paging_risk']}", flush=True)
     summary["stages"].append(rec)
     write()
-    print(f"           exit {code}, {rec['minutes']} min, peak {rec['peak_gb']} GB", flush=True)
+    print(f"           exit {code}, {rec['minutes']} min, peak {rec['peak_gb']} GB" + (f"  KILLED ({killed})" if killed else ""), flush=True)
     if code != 0:
         print(f"STOPPED at {name} - nothing after it was run.  Last lines of {log}:\n{tail(log)}", flush=True)
         summary["stopped_at"] = name
@@ -175,9 +195,11 @@ def main():
             sys.exit(f"--only: no such stage {sorted(bad)}")
         sel = [(i, s) for i, s in sel if s["name"] in a.only]
 
-    logs = (root / (a.logs or cfg.get("logs", "regen_logs"))).resolve()
-    logs.mkdir(parents=True, exist_ok=True)
-    lock = logs / "RUNNING.lock"
+    base_logs = (root / (a.logs or cfg.get("logs", "regen_logs"))).resolve()
+    base_logs.mkdir(parents=True, exist_ok=True)
+    run_id = time.strftime("%Y%m%d_%H%M%S")
+    logs = base_logs / run_id                        # one folder per run: a partial run never overwrites a full run's logs
+    lock = base_logs / "RUNNING.lock"
     if lock.exists():
         try:
             pid = int(lock.read_text().split()[0])
@@ -187,16 +209,27 @@ def main():
             print(f"another regeneration (pid {pid}) holds {lock} - one heavy job at a time", flush=True)
             sys.exit(5)
     lock.write_text(f"{os.getpid()} {_dt.datetime.now().isoformat(timespec='seconds')}\n")
+    logs.mkdir(parents=True, exist_ok=True)
 
     env = dict(os.environ, PYTHONUNBUFFERED="1")
     for k, v in (cfg.get("env") or {}).items():
         env[k] = os.pathsep.join(str((root / p).resolve()) for p in v.split(os.pathsep)) if k == "PYTHONPATH" else str(v)
     py = cfg.get("python") or sys.executable
-    summary = dict(config=str(cfg_path.name), started=_dt.datetime.now().isoformat(timespec="seconds"), git=git_commit(root),
-                   python=py, selected=[s["name"] for _, s in sel], partial=bool(a.start or a.only), stages=[], complete=False)
+    summary = dict(run_id=run_id, config=str(cfg_path.name), started=_dt.datetime.now().isoformat(timespec="seconds"),
+                   git=git_commit(root), python=py, selected=[s["name"] for _, s in sel], partial=bool(a.start or a.only),
+                   stages=[], complete=False)
 
     def write():
-        (logs / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+        text = json.dumps(summary, indent=1)
+        (logs / "summary.json").write_text(text, encoding="utf-8")
+        (base_logs / "summary.json").write_text(text, encoding="utf-8")        # copy of the latest run
+
+    def history():
+        row = dict(run_id=run_id, git=summary["git"], selected=summary["selected"], complete=summary["complete"],
+                   stopped_at=summary.get("stopped_at"),
+                   stages={r["stage"]: dict(exit=r.get("exit"), minutes=r.get("minutes"), peak_gb=r.get("peak_gb")) for r in summary["stages"]})
+        with open(base_logs / "history.jsonl", "a", encoding="utf-8") as fh:   # one line per run: peaks are never lost
+            fh.write(json.dumps(row) + "\n")
 
     write()
     keep_awake(True)
@@ -206,8 +239,10 @@ def main():
         summary["complete"] = True
         summary["finished"] = _dt.datetime.now().isoformat(timespec="seconds")
         write()
-        print(f"[{time.strftime('%H:%M:%S')}] all {len(sel)} selected stages passed - {logs / 'summary.json'}", flush=True)
+        print(f"[{time.strftime('%H:%M:%S')}] all {len(sel)} selected stages exited 0 - {logs / 'summary.json'}\n"
+              "           (exit 0 means the stages ran; the report's statuses may still be OPEN or PARTIAL - read them)", flush=True)
     finally:
+        history()
         keep_awake(False)
         try:
             lock.unlink()

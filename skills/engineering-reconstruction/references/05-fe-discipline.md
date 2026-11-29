@@ -8,9 +8,12 @@ decisions · memory · case studies
 
 One function per case returns a record: method, inputs (with tags), mesh statistics, boundary conditions **as text**,
 guards (every check with its numbers), results, hand checks, artefact labels, assumptions, limitations; stamped with the
-input digest (`evidence.stamp`). `fe_guards.run_cases` writes `<case>.json`, or `<case>_FAILED.json` and exit 1 if
-anything raised (and moves an older result aside as `<case>.stale.json` so no report can quote it). The template
-`fe_case.py` is a runnable example of every rule below.
+input digest (`evidence.stamp`, input list from `inputs.py`). `fe_guards.run_cases` writes `<case>.json`, or
+`<case>_FAILED.json` and exit 1 if anything raised (and moves an older result aside as `<case>.stale.json` so no report
+can quote it; the next valid run removes both). The template `fe_case.py` is a runnable example of the core rules:
+selection from geometry, area and assembled-force guards, mesh sizes / quality / volume, equilibrium, hand checks,
+artefact labels, failed records, solver choice. The support-per-node, threshold and refinement guards are shown rejecting
+planted faults in `python src/<pkg>/fe_guards.py --self-test`; a convergence study is `tools/convergence_study.py`.
 
 Print each finished sub-case to the log as soon as it is solved, so a run stopped part-way keeps it - but write the
 result file only at the end; a partial result file is worse than none.
@@ -28,14 +31,20 @@ Check twice: on the selections and assembled load vector BEFORE the solve (secon
   difference, re-measure and record the new reference with the decision.
 - `check_mesh_volume(mesh, cad)`: catches a dropped region or a slice cut too narrow (linear tets under-fill curved faces
   by 1-3 %: scale pressures to the MESHED area so the applied force is exact).
+- Which guard sees what: when the pressure is scaled to the meshed area of the selection, the force MAGNITUDE is exact by
+  construction, so a dropped face shows only in the **area** guard - keep both. The force guard still catches wrong
+  directions, side loads, wrong faces of the right area, sign errors and load-assembly bugs.
 - `check_hand_calc(fe, hand)`: nominal stress away from notches, a deflection, a heat flow. A disagreement means loads,
   supports, units or selections are wrong.
 
 ## Supports: per-node reactions
 
+- Every model: **equilibrium** - the support reaction resultant equals the applied load (`check_force(-reaction,
+  applied, 1e-6, 1e-6)`, as in the template).
 - A self-balanced load model (applied loads + balancing bearing pressures) held by a statically determinate 3-2-1 point
   support should carry only the mesh residual. **Check every support node** (`check_supports(points, reactions, load)`):
-  the summed reaction cannot show a couple carried by two nodes (+R and -R cancel to zero).
+  the summed reaction cannot show a couple carried by two nodes (+R and -R cancel to zero). This guard is for point
+  supports; a fully fixed face legitimately carries the whole load spread over its nodes.
 - A point support or a point load is a stress singularity; never read a peak next to one (`flag_peak`).
 - Fully fixed faces are stiffer than any real support and create their own peak at the face edge; label it.
 
@@ -70,6 +79,9 @@ Check twice: on the selections and assembled load vector BEFORE the solve (secon
   extrapolation of the two finest meshes. If the slope grows, suspect a singularity.
 - **The official value is a decision of the user** (finest, linear extrapolation or Richardson): the tool never picks
   one; record the rule (`--official linear0 --decision D-0xx`).
+- The convergence record (`--out`, or the file `study()` writes) has `status: "valid"` and `verdict: CONVERGED / NOT
+  CONVERGED / INVALID`; the report loads it with `load(path, ROOT, inputs.FE, require_converged="verdict")`, or, when an
+  FE record embeds it as `convergence`, with `require_converged="convergence.verdict"`.
 - The standard (production) mesh of the regeneration usually reads low; state by how much against the official value.
 
 ## Singularities and artefacts
@@ -91,9 +103,11 @@ under-predicts the bending at the fillet"). Check that claim: it is easy to get 
 
 ## Memory
 
-Direct solvers on P2 tetrahedra need roughly 10 GB for ~400k dof on a 16 GB machine; iterative solvers (CG with a good
-preconditioner) and assembling the stiffness in blocks of elements cut that sharply. Measure peak RAM per case
-(`regen_runner` records it) and size the largest case to fit with the other processes closed (07-heavy-jobs.md).
+Measured peaks (scikit-fem, P2 tetrahedra, laptop): direct sparse solve about 3.5 GB at 21k tets / 109k dof and about
+10 GB at ~400k dof; PCG with a diagonal preconditioner about 1 GB at 10k tets; assembling the stiffness in blocks of
+elements cuts the assembly peak further. **Size the mesh and the solver BEFORE the run** from such figures (the template's
+`solve_system(..., solver="pcg")`), then measure the real peak (`regen_runner` records it per stage) and set the stage's
+`max_gb` from it - `min_free_gb` only checks the start (07-heavy-jobs.md).
 
 ## Case studies (worked example: the W16 reconstruction)
 

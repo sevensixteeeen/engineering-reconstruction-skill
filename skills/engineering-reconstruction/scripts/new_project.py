@@ -40,7 +40,8 @@ FOLDERS = {
 }
 TOOLS = ["regen_runner.py", "interference_check.py", "convergence_study.py", "params_audit.py", "publish_split.py", "render_video.py"]
 LIBS = ["fe_guards.py", "evidence.py"]
-TEXT = (".md", ".py", ".json", ".in", ".txt", "_gitignore")
+TEXT = (".md", ".py", ".json", ".in", ".txt", "_gitignore", "_gitattributes")
+DOTFILES = {"_gitignore": ".gitignore", "_gitattributes": ".gitattributes"}   # stored without the dot so they do not act inside the skill
 
 
 def main():
@@ -51,6 +52,8 @@ def main():
     ap.add_argument("--package", required=True, help="Python package name (lowercase, letters / digits / _)")
     ap.add_argument("--skip-existing", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--git", action="store_true", help="git init the target unless it is already inside a repository "
+                    "(in a monorepo: create a branch and use scoped commits instead - references/08-git-publishing.md)")
     a = ap.parse_args()
     if not re.fullmatch(r"[a-z][a-z0-9_]*", a.package):
         sys.exit("--package must be a valid lowercase Python identifier")
@@ -64,7 +67,7 @@ def main():
         for f in files:
             src = os.path.join(d, f)
             rel = os.path.relpath(src, TEMPLATE).replace("__PACKAGE__", a.package)
-            rel = os.path.join(os.path.dirname(rel), ".gitignore") if f == "_gitignore" else rel
+            rel = os.path.join(os.path.dirname(rel), DOTFILES[f]) if f in DOTFILES else rel
             plan.append((src, os.path.join(target, rel), f.endswith(TEXT)))
     for f in TOOLS:
         plan.append((os.path.join(HERE, f), os.path.join(target, "tools", f), False))
@@ -104,7 +107,23 @@ def main():
     left = [k for k in subs if any(k in open(d, encoding="utf-8").read() for _, d, t in plan if t and os.path.exists(d) and not a.dry_run)]
     if left:
         print("warning: placeholders left:", left)
-    print(f"\n{'planned' if a.dry_run else 'created'} {target}\nnext: create the venv, then  python tools/regen_runner.py stages.json --list")
+    if a.git and not a.dry_run:
+        import subprocess
+        inside = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=target, capture_output=True, text=True)
+        if inside.returncode == 0:
+            print(f"git: {target} is inside the repository {inside.stdout.strip()} - not initialised; use a branch + scoped commits")
+        else:
+            subprocess.run(["git", "init", "-q", "-b", "main"], cwd=target, check=True)
+            print("git: initialised (branch main) - commit the skeleton before the first change")
+    print(f"""
+{'planned' if a.dry_run else 'created'} {target}
+next steps (from the project folder):
+  1. environment: python -m venv .venv  (or uv venv --python 3.12), then
+       .venv/Scripts/python -m pip install -r requirements.in      (.venv/bin/python on Linux / macOS)
+       .venv/Scripts/python -m pip freeze > requirements.txt        (pin the versions; commit both)
+     or reuse an existing environment that already has build123d, gmsh, scikit-fem, numpy, scipy, psutil
+  2. .venv/Scripts/python tools/regen_runner.py stages.json        (example chain, about a minute)
+  3. read 12_FINAL_REPORT/REPORT.md, then replace the example (params.py, cad.py, model.py, fe_case.py)""")
 
 
 if __name__ == "__main__":

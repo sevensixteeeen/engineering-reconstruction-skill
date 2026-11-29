@@ -9,18 +9,20 @@ Copy into the project's tools/ folder.  The project supplies a model module (tem
     STATIC_STATE = {"angle": 0.0}                       # state of the static all-pairs check
     STATES = [{"angle": 0.0}, ...]                      # kinematic states (coarse step + fine windows + extremes)
     MOVING = r"^(crank|rod|piston|valve)"               # kinematic check: only pairs with a moving part (optional)
-    EXPECTED = [(regex_a, regex_b, reason[, max_overlap_mm3]), ...]   # intended contacts / fits
+    EXPECTED = [(regex_a, regex_b, reason[, max_overlap_mm3[, min_overlap_mm3]]), ...]   # intended contacts / fits
     WATCH = [(regex_a, regex_b, min_clearance_mm, label), ...]       # minimum clearances, checked in every state
 
-Names are matched with re.match (from the start).  An EXPECTED rule without max_overlap_mm3 is accepted without a boolean;
-with it the overlap is measured and a larger one is a clash ("exceeds expected fit").  Every rule's use is counted and
+Names are matched with re.match (from the start).  An EXPECTED rule without limits is accepted without a boolean; with
+max_overlap_mm3 the overlap is measured and a larger one is a clash ("exceeds the expected fit"); with min_overlap_mm3 a
+smaller one is "fit_missing" (a press fit whose bore came out larger than the pin).  Every rule's use is counted and
 rules that never matched are listed (a stale rule hides nothing today but may hide a real clash after a rename).
 
-    python tools/interference_check.py mypkg.model --static --kinematic --workers 2 --out 06_ASSEMBLIES/interference_report.json
+    python tools/interference_check.py mypkg.model --static --kinematic --workers 2 --out 06_ASSEMBLIES/interference_report.json \
+        --stamp-inputs-from mypkg.inputs:GEOMETRY        # provenance: the report rejects this result after a geometry change
     python tools/interference_check.py mypkg.model --static --only "^rod" --out scratch/rod_check.json   # targeted (not acceptance)
     python tools/interference_check.py --self-test                                                       # proves the classifier
 
-Statuses: clear, contact (touching or overlap <= --tol), clash, expected, error.  Each worker rebuilds the model, so RAM
+Statuses: clear, contact (touching or overlap <= --tol), clash, expected, fit_missing, error.  Each worker rebuilds the model, so RAM
 is about workers x one model build: measure one build first (regen_runner peak_gb) and pass --ram-per-worker-gb.
 Exit codes: 0 complete; 1 complete but clashes / watch violations and --fail-on-clash; 3 incomplete (never trust it).
 """
@@ -117,10 +119,12 @@ def clipped_overlap(a, b, pad=1.0):
 def check_pair(a, b, tol, rules, used):
     k, rule = rule_for(rules, a[0], b[0])
     row = dict(a=a[0], b=b[0])
+    vmax = rule[3] if rule is not None and len(rule) > 3 else None
+    vmin = rule[4] if rule is not None and len(rule) > 4 else None
     if rule is not None:
         used[k] = used.get(k, 0) + 1
         row["reason"] = rule[2]
-        if len(rule) < 4 or rule[3] is None:
+        if vmax is None and vmin is None:
             return dict(row, status="expected")
     try:
         common = a[1] & b[1]
@@ -131,8 +135,12 @@ def check_pair(a, b, tol, rules, used):
     if rule is not None:
         if v is None:
             return dict(row, status="error", note=f"expected-fit overlap could not be measured ({err or 'common failed'})")
-        return dict(row, status="clash" if v > rule[3] else "expected", volume_mm3=round(v, 3),
-                    note=f"expected fit limit {rule[3]} mm3" + (" exceeded" if v > rule[3] else ""))
+        if vmax is not None and v > vmax:
+            return dict(row, status="clash", volume_mm3=round(v, 3), note=f"exceeds the expected fit ({vmax} mm3 max)")
+        if vmin is not None and v < vmin:
+            return dict(row, status="fit_missing", volume_mm3=round(v, 3),
+                        note=f"expected fit missing: overlap {v:.3f} mm3 < {vmin} mm3 (part loose in its seat?)")
+        return dict(row, status="expected", volume_mm3=round(v, 3), note=f"fit within [{vmin}, {vmax}] mm3")
     if v is not None and v > tol:
         return dict(row, status="clash", volume_mm3=round(v, 3), by="common")
     if v is not None and v > 0.0:
@@ -198,6 +206,19 @@ def inputs_digest(root, inputs):
             with open(f, "rb") as fh:
                 h.update(fh.read().replace(b"\r\n", b"\n"))
     return h.hexdigest()[:12]
+
+
+def git_commit(root):
+    """Short commit, with '+uncommitted' when the working tree differs from it (the result then is not reproducible from
+    the commit alone)."""
+    try:
+        r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=root, capture_output=True, text=True)
+        if r.returncode != 0:
+            return None
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", "."], cwd=root, capture_output=True, text=True).stdout.strip()
+        return r.stdout.strip() + ("+uncommitted" if dirty else "")
+    except OSError:
+        return None
 
 
 # ----------------------------------------------------------------------------------------------------------- worker
@@ -298,9 +319,9 @@ def summarise(report):
     agg = {}
     for ph in ("static", "kinematic"):
         for r in report.get(ph, {}).get("rows", []):
-            if r["status"] == "clash":
-                key = " | ".join(sorted((base(r["a"]), base(r["b"]))))
-                e = agg.setdefault(key, dict(pair=key, phase=set(), n=0, max_mm3=0.0))
+            if r["status"] in ("clash", "fit_missing"):
+                key = " | ".join(sorted((base(r["a"]), base(r["b"])))) + ("" if r["status"] == "clash" else " (fit missing)")
+                e = agg.setdefault(key, dict(pair=key, kind=r["status"], phase=set(), n=0, max_mm3=0.0))
                 e["phase"].add(ph)
                 e["n"] += 1
                 e["max_mm3"] = max(e["max_mm3"], r.get("volume_mm3") or 0.0)
@@ -324,6 +345,8 @@ def main():
     ap.add_argument("--fail-on-clash", action="store_true", help="exit 1 if the complete result has clashes or watch violations")
     ap.add_argument("--stamp-inputs", nargs="+", metavar="PATH", help="files / folders (relative to the current folder) the "
                     "geometry depends on; their digest goes into provenance so a report can reject a stale result")
+    ap.add_argument("--stamp-inputs-from", metavar="MODULE:ATTR", help="take the input list from a module attribute, e.g. "
+                    "mypkg.inputs:GEOMETRY - the same list the report uses, typed once")
     ap.add_argument("--self-test", action="store_true", help="classify planted boxes and exit")
     ap.add_argument("--_worker", help=argparse.SUPPRESS)
     ap.add_argument("--_out", help=argparse.SUPPRESS)
@@ -374,8 +397,15 @@ def main():
                           kinematic_candidates=sum(s["share"] for s in report.get("kinematic", {}).get("states", [])),
                           rules_used={str(k): v for k, v in sorted(used.items())}, unused_rules=unused)
     report["clashes"], report["watch_violations"] = clashes, viol
-    if a.stamp_inputs:
-        report["provenance"] = dict(inputs=a.stamp_inputs, inputs_digest=inputs_digest(os.getcwd(), a.stamp_inputs),
+    stamp = list(a.stamp_inputs or [])
+    if a.stamp_inputs_from:
+        mod, attr = a.stamp_inputs_from.split(":")
+        stamp += list(getattr(load_model(mod, paths), attr))
+    if stamp:
+        missing = [x for x in stamp if not os.path.exists(x)]
+        if missing:
+            sys.exit(f"--stamp-inputs: not found (relative to {os.getcwd()}): {missing} - run from the project root")
+        report["provenance"] = dict(inputs=stamp, inputs_digest=inputs_digest(os.getcwd(), stamp), git=git_commit(os.getcwd()),
                                     created=time.strftime("%Y-%m-%dT%H:%M:%S"))
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
@@ -384,7 +414,8 @@ def main():
     print(f"static: {m['static_decided']} of {m['static_candidates']} candidate pairs decided; kinematic: {m['kinematic_states']} states, "
           f"{m['kinematic_decided']} of {m['kinematic_candidates']} decided" + ("  [TARGETED - not acceptance evidence]" if a.only else ""))
     for c in clashes:
-        print(f"  CLASH {c['pair']}  x{c['n']}  max {c['max_mm3']:.2f} mm3  ({', '.join(c['phase'])})")
+        print(f"  {'CLASH' if c['kind'] == 'clash' else 'FIT MISSING'} {c['pair']}  x{c['n']}  {'max' if c['kind'] == 'clash' else 'overlap'} "
+              f"{c['max_mm3']:.2f} mm3  ({', '.join(c['phase'])})")
     for w in viol:
         print(f"  WATCH {w.get('status')}: {w.get('label')} {w.get('a', '')} | {w.get('b', '')} {w.get('distance_mm', '')} mm "
               f"(min {w.get('min_mm', '')}) at {w['state']}")
@@ -418,8 +449,12 @@ def self_test():
     tight = [(r"^pin$", r"^bushing$", "press fit", 10.0)]
     over = check_pair(*(inst[i] for i in next((i, j) for i, j in pairs if {inst[i][0], inst[j][0]} == {"pin", "bushing"})), 0.5, tight, {})
     ok = ok and over["status"] == "clash"
+    loose = [(r"^pin$", r"^bushing$", "press fit", 60.0, 30.0)]
+    miss = check_pair(*(inst[i] for i in next((i, j) for i, j in pairs if {inst[i][0], inst[j][0]} == {"pin", "bushing"})), 0.5, loose, {})
+    ok = ok and miss["status"] == "fit_missing"
     print("pairs:", got)
     print("press fit with a 10 mm3 limit (24 mm3 overlap):", over["status"])
+    print("press fit needing >= 30 mm3 (24 mm3 overlap):", miss["status"])
     print("SELF-TEST", "PASSED" if ok else "FAILED")
     sys.exit(0 if ok else 1)
 

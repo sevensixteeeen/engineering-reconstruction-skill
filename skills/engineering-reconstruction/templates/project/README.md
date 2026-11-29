@@ -31,10 +31,14 @@ Start with `12_FINAL_REPORT/`. To continue the work, read `00_PROJECT_CONTROL/PR
 ## Regenerating
 
 ```
-python -m venv .venv                      # or: uv venv --python 3.12
+python -m venv .venv                      # or: uv venv --python 3.12   (Python 3.12: CAD-kernel wheels exist for it)
 .venv/Scripts/python -m pip install -r requirements.txt      # Windows; .venv/bin/python on Linux / macOS
 .venv/Scripts/python tools/regen_runner.py stages.json --list
 .venv/Scripts/python tools/regen_runner.py stages.json
 ```
+
+`requirements.txt` holds the pinned versions; it is made once from `requirements.in`
+(`pip install -r requirements.in` then `pip freeze > requirements.txt`, or `uv pip compile requirements.in -o requirements.txt`)
+and committed, so a regeneration months later uses the same solver and kernel versions.
 
 Logs and peak RAM per stage: `regen_logs/summary.json`. The chain stops at the first failing stage.

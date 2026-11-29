@@ -41,13 +41,17 @@ def verdict(runs, criterion=0.05):
     out = dict(criterion=criterion, sizes=[r["h"] for r in rs], values=[r["value"] for r in rs], notes=[])
     bad = [r for r in rs if r.get("achieved_h") and r["achieved_h"] > 1.3 * r["h"]]
     if bad:
-        out.update(status="INVALID", notes=[f"requested h {r['h']} not achieved (mean edge {r['achieved_h']}) - size clamped?" for r in bad])
+        out.update(verdict="INVALID", notes=[f"requested h {r['h']} not achieved (mean edge {r['achieved_h']}) - size clamped?" for r in bad])
+        return out
+    if len({r["h"] for r in rs}) != len(rs):
+        out.update(verdict="INVALID", notes=["the same element size appears twice - one run per size"])
         return out
     if len(rs) < 2:
-        out.update(status="NOT CONVERGED", notes=["need at least two meshes"])
+        out.update(verdict="NOT CONVERGED", notes=["need at least two meshes"])
         return out
     v, h = [r["value"] for r in rs], [r["h"] for r in rs]
-    change = abs(v[-1] - v[-2]) / abs(v[-1])
+    scale = max(abs(v[-1]), abs(v[-2]))
+    change = abs(v[-1] - v[-2]) / scale if scale > 0 else 0.0
     out["change_two_finest"] = change
     inc = [v[i + 1] - v[i] for i in range(len(v) - 1)]
     out["increments"] = inc
@@ -72,56 +76,60 @@ def verdict(runs, criterion=0.05):
     if len(v) == 2:
         out["notes"].append("only two meshes: the trend (settling, linear, diverging) cannot be judged - add a third")
     if change < criterion:
-        out["status"] = "CONVERGED"
+        out["verdict"] = "CONVERGED"
         if flat:
             out["notes"].append(f"increments do not shrink ({', '.join(f'{d:+.4g}' for d in inc)}): the finest value is not the limit; "
                                 f"candidate official value = zero-size extrapolation {out['linear0']:.4g}")
     else:
-        out["status"] = "NOT CONVERGED"
+        out["verdict"] = "NOT CONVERGED"
+        out["notes"].append("extrapolations of an unconverged series are not estimates of anything - do not quote them")
         if growing or (len(inc) >= 2 and abs(inc[-1]) >= abs(inc[0])):
             out["notes"].append("the value does not settle: likely a singularity (sharp re-entrant corner, knife-edge tip, point load / "
                                 "point support) - not a material stress; fix the geometry or boundary condition, or evaluate away from it")
-    if growing and out["status"] == "CONVERGED":
+    if growing and out["verdict"] == "CONVERGED":
         out["notes"].append("the slope dv/dh grows on the last step: check for a singularity before accepting")
     return out
 
 
 def report(name, unit, runs, criterion, official=None, decision=None):
+    """The convergence record: status 'valid' (the record itself), verdict CONVERGED / NOT CONVERGED / INVALID, the series,
+    the candidates and the official value (only with a cited decision of the user)."""
     v = verdict(runs, criterion)
-    v.update(feature=name, unit=unit, runs=sorted(runs, key=lambda r: -r["h"]))
+    v.update(status="valid", feature=name, unit=unit, runs=sorted(runs, key=lambda r: -r["h"]))
     if official:
         if official not in v:
             v["official"] = None
             v["notes"].append(f"official rule '{official}' not available for this series")
-        elif v["status"] not in ("CONVERGED",):
+        elif v["verdict"] != "CONVERGED":
             v["official"] = None
-            v["notes"].append(f"no official value: series {v['status']}")
+            v["notes"].append(f"no official value: series {v['verdict']}")
         else:
             v["official"] = dict(rule=official, value=v[official], decision=decision)
     else:
         v["official"] = None
-        if v["status"] == "CONVERGED":
+        if v["verdict"] == "CONVERGED":
             v["notes"].append("official value not chosen: ask the user (finest / linear0 / richardson) and record it as a decision")
     return v
 
 
 def study(solve, sizes, out, feature="peak", unit="", criterion=0.05):
-    """Run solve(h) -> dict(value=, achieved_h=, n_region=) for each size not yet in `out`; write after every solve."""
-    data = json.load(open(out, encoding="utf-8")) if os.path.exists(out) else dict(feature=feature, unit=unit, runs=[])
-    done = {r["h"] for r in data["runs"]}
+    """Run solve(h) -> dict(value=, achieved_h=, n_region=) for each size not yet in `out`; the file (a convergence record,
+    see report()) is rewritten after every solve, so a stopped study resumes where it stopped."""
+    runs = json.load(open(out, encoding="utf-8"))["runs"] if os.path.exists(out) else []
+    rec = report(feature, unit, runs, criterion) if runs else None
     for h in sizes:
-        if h in done:
+        if h in {r["h"] for r in runs}:
             print(f"h {h}: already solved ({out})", flush=True)
             continue
         t0 = time.time()
         r = dict(solve(h))
         r.update(h=h, minutes=round((time.time() - t0) / 60, 1))
-        data["runs"].append(r)
-        data["verdict"] = report(feature, unit, data["runs"], criterion)
+        runs.append(r)
+        rec = report(feature, unit, runs, criterion)
         with open(out, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=1)
-        print(f"h {h}: {r['value']:.5g} {unit} ({r['minutes']} min) -> {data['verdict']['status']}", flush=True)
-    return data["verdict"]
+            json.dump(rec, fh, indent=1)
+        print(f"h {h}: {r['value']:.5g} {unit} ({r['minutes']} min) -> {rec['verdict']}", flush=True)
+    return rec
 
 
 def main():
@@ -144,10 +152,10 @@ def main():
     else:
         ap.error("give a series file or --values")
     v = report(name, unit, runs, a.criterion, a.official, a.decision)
-    print(f"{name}: {v['status']}" + (f" (change between the two finest {v['change_two_finest']:.2%}, rule < {a.criterion:.0%})" if "change_two_finest" in v else ""))
+    print(f"{name}: {v['verdict']}" + (f" (change between the two finest {v['change_two_finest']:.2%}, rule < {a.criterion:.1%})" if "change_two_finest" in v else ""))
     for k in ("finest", "linear0", "richardson"):
         if k in v:
-            print(f"  {k:10s} {v[k]:.5g} {unit}")
+            print(f"  {k:10s} {v[k]:.5g} {unit}" + ("" if v["verdict"] == "CONVERGED" or k == "finest" else "   (not meaningful: not converged)"))
     for n in v["notes"]:
         print("  note:", n)
     if v["official"]:
@@ -155,7 +163,7 @@ def main():
     if a.out:
         with open(a.out, "w", encoding="utf-8") as fh:
             json.dump(v, fh, indent=1)
-    sys.exit(0 if v["status"] == "CONVERGED" else 2)
+    sys.exit(0 if v["verdict"] == "CONVERGED" else 2)
 
 
 if __name__ == "__main__":

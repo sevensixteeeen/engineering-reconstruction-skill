@@ -18,9 +18,9 @@ Copy to `tools/`. The project provides a model module (`templates/project/src/__
 `parts(state)`, `STATIC_STATE`, `STATES`, `MOVING`, `EXPECTED`, `WATCH`.
 
 ```
-python tools/interference_check.py mypkg.model --self-test            # proves the classifier on planted boxes
+python tools/interference_check.py --self-test                         # proves the classifier on planted boxes
 python tools/interference_check.py mypkg.model --static --kinematic --workers 2 \
-    --out 06_ASSEMBLIES/interference_report.json --stamp-inputs src/mypkg/params.py src/mypkg/cad src/mypkg/model.py
+    --out 06_ASSEMBLIES/interference_report.json --stamp-inputs-from mypkg.inputs:GEOMETRY
 ```
 
 Classification per pair: boolean common -> volume > tol = clash; small = contact; empty or failed common -> exact distance;
@@ -30,7 +30,8 @@ and, in some cases, when the OCC common fails without raising, so "empty" alone 
 
 ## States: extremes and fine steps
 
-- A **coarse sweep of the whole cycle** (e.g. 30 or 60 deg over 720 deg for a four-stroke engine).
+- A **coarse sweep of the whole cycle** (e.g. 30 or 60 deg over 720 deg for a four-stroke engine, whose cam and valve
+  events repeat every two turns; 360 deg for crank-only or two-stroke motion - pass `period` to the template's `sweep`).
 - **Fine steps near every event** where parts come close: TDC, valve opening and closing ramps, end stops, gear-mesh entry,
   maximum lift. A 60 deg sweep samples a 2 deg contact window with probability ~3 %.
 - **Every extreme setting** of anything adjustable or toleranced: cam-phaser limits (advance AND retard), actuator end
@@ -45,10 +46,11 @@ lists.
 
 ## Expected contacts
 
-`EXPECTED = [(regex_a, regex_b, reason[, max_overlap_mm3])]`. Each rule is a claim: "this contact is intended". Keep
-rules narrow (part-number patterns, not `.*` against everything), give fits a maximum overlap so a real clash at a fit
-still shows, and read the "rules that matched nothing" list after every run - a stale rule is harmless today and hides a
-real clash after a rename.
+`EXPECTED = [(regex_a, regex_b, reason[, max_overlap_mm3[, min_overlap_mm3]])]`. Each rule is a claim: "this contact is
+intended". Keep rules narrow (part-number patterns, not `.*` against everything); give fits a maximum overlap so a real
+clash at a fit still shows, and press fits a minimum overlap so a fit that came out loose (bore larger than the pin)
+shows as `fit_missing`; read the "rules that matched nothing" list after every run - a stale rule is harmless today and
+hides a real clash after a rename.
 
 ## Completeness: fail loudly
 
@@ -57,7 +59,10 @@ real clash after a rename.
 - The report carries `meta.complete` and `meta.problems`; the process exits **3** when any worker failed, any pair was not
   decided (error), the shares do not add up to the candidates, or a kinematic state is missing.
 - Always print and record **checked vs candidate pair counts** ("7,557 of 7,557 static pairs decided"); the report stage
-  prints NOT VERIFIED when they differ.
+  marks the row UNVERIFIED (and quotes no numbers from it) when the result is incomplete.
+- Stamp the report with the geometry inputs (`--stamp-inputs-from <pkg>.inputs:GEOMETRY`); after any geometry change the
+  report rejects the old result as stale. Missing input files stop the stamp (a wrong working folder must not give a
+  plausible digest).
 - Workers rebuild the model, so RAM is about workers x one build (07-heavy-jobs.md); measure one build first.
 
 ## Targeted checks
@@ -72,7 +77,7 @@ is **not acceptance evidence** - the report marks it UNVERIFIED - and the full r
   its 3,779 pairs and exited 0: 2,229 of 7,557 pairs (29.5 %) were never checked, while the report said "static all-pairs"
   and "no valve-train clashes" - the unchecked pairs included 44 spring / support-element and 31 spring / retainer pairs.
   Fix (D-044): no default budget, non-zero exit for an incomplete worker, `meta.complete`, a recheck of only the
-  unchecked pairs (4 min), and a report that says INCOMPLETE / NOT VERIFIED.
+  unchecked pairs (4 min), and a report that says the check is incomplete (UNVERIFIED in this skill's status words).
 - **"Boolean errors" that were contacts.** 93 pairs were reported as errors because the common came back empty; the
   clipped-solid check showed all 93 were face contacts at zero distance (support elements in their bores, bearing caps,
   flanges). A first fallback using the fuse of the unclipped solids gave +-35 mm3 of pure volume noise on a 7-litre head.

@@ -1,0 +1,18 @@
+# line endings: LF in the repository on every platform (avoids CRLF churn and warnings on Windows)
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# generated CAD: STEP headers carry a time stamp, so every regeneration changes them - do not diff them line by line
+*.step -diff
+*.stp -diff
+*.brep -diff
+
+# binary outputs
+*.stl binary
+*.3mf binary
+*.png binary
+*.jpg binary
+*.pdf binary
+*.mp4 binary
+*.gif binary

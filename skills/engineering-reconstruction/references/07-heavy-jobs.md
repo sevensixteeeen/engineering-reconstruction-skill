@@ -11,12 +11,19 @@ Contents: RAM budgeting · where to run long jobs · the regeneration runner · 
 - Parallel workers each hold a full model: workers = floor((free - reserve) / (1.15 x one build)). The interference
   checker reduces its workers to fit when given `--ram-per-worker-gb`.
 - One heavy job at a time. Close browsers, IDE indexers and other notebooks during the run.
-- Put `min_free_gb` on heavy stages in `stages.json`: the runner refuses to start a stage on a machine that would page
-  (exit 4) - re-run with `--from <stage>` after closing programs.
+- Put `min_free_gb` AND `max_gb` on heavy stages in `stages.json`. `min_free_gb` refuses to START a stage with too little
+  free RAM (exit 4 - re-run with `--from <stage>` after closing programs); it cannot stop a stage that starts fine and
+  then grows into paging. `max_gb` kills the stage when its process tree grows beyond the cap (exit 6). The runner also
+  warns ("paging_risk") when a stage peaked above 90 % of the RAM that was free when it started.
+- Size the job from measured figures BEFORE running it (05-fe-discipline.md has solver figures); a smoke test on a
+  coarser mesh first gives the real per-dof figure for your model.
 - Reduce memory before buying time: iterative solvers, element-block assembly, coarser standard meshes with local
   refinement, symmetry, smaller slices (as long as the load path stays complete).
 
 ## Where to run long jobs
+
+"Long" means expected to take more than about 10 minutes, or to need more than half of the free RAM. Smoke tests,
+coarse runs and short stages the assistant runs itself; long ones go to the user:
 
 - **From the user's own terminal**, not as a background job of an assistant session: an idle session may stop background
   processes when memory runs low, and a closed laptop lid ends everything. Give the user the exact command, the expected
@@ -36,8 +43,12 @@ python tools/regen_runner.py stages.json --from fe           # partial: this sta
 python tools/regen_runner.py stages.json --only cad --only report
 ```
 
-- One process per stage, in order; per-stage log `regen_logs/NN_<stage>.log`; `summary.json` rewritten after every
-  stage (command, exit code, minutes, peak RAM, free RAM before, git commit, `complete`).
+- One process per stage, in order; every run in its own folder `regen_logs/<run_id>/` (per-stage logs `NN_<stage>.log`
+  and `summary.json`, rewritten after every stage: command, exit code, minutes, peak RAM, free RAM before, git commit with
+  `+uncommitted` when the tree is dirty, `complete`); `regen_logs/summary.json` is a copy of the latest run and
+  `regen_logs/history.jsonl` keeps one line per run, so a partial run never loses the full run's peaks.
+- Exit 0 means the stages ran; the statuses in the report are a separate question (the report's `--strict` turns
+  anything not COMPLETE into exit 2 for a release gate).
 - **Stops at the first failing stage** and prints the tail of its log, so later stages never run on stale inputs.
 - A lock file prevents two runs at once (exit 5).
 - Optional `timeout_min` per stage kills and FAILS the stage loudly - it never returns a partial result as success.
@@ -56,8 +67,11 @@ followed by the full check before a release (04-verification-interference.md).
 3. Check free RAM and disk, close programs, sleep off.
 4. Tell the user: command, duration, RAM, what to check when it finishes, what to send back.
 
-## Case studies (worked example: the W16 reconstruction)
+## Case studies (worked example: the W16 reconstruction, and this skill's own test)
 
+- **A smoke test that tripled its RAM budget.** In the fresh-session test of this skill, a first "small" FE run of a
+  connecting rod (21,498 P2 tets, 109k dof, direct solver) peaked at 3.48 GB against a 1.5 GB budget; the runner's
+  per-stage peak exposed it. A coarser mesh with PCG ran in 1.02 GB. Hence `max_gb` and the solver figures in 05.
 - **Paging tripled a solve.** The piston FE needs about 10 GB of a 15.6 GB machine. One run was stopped by a low-memory
   guard; a re-run with other programs open took 8,411 s instead of 2,708 s. Heavy runs moved to the user's terminal with
   nothing else open.

@@ -19,7 +19,8 @@ STATIC_STATE = {"angle": 0.0, "shift": 0.0}
 
 def sweep(period=360.0, coarse=30.0, fine=(), settings=({},)):
     """Coarse angles over the period + fine windows [(centre, half_width, step)], combined with every settings dict
-    (e.g. [{'phaser': -26}, {'phaser': 0}, {'phaser': 26}])."""
+    (e.g. [{'phaser': -26}, {'phaser': 0}, {'phaser': 26}]).  period: 720 deg for a four-stroke engine (cam and valve
+    events repeat every two turns), 360 deg for crank-only or two-stroke motion (the example shaft)."""
     angles = {round(k * coarse, 6) for k in range(int(round(period / coarse)))}
     for c, hw, st in fine:
         n = int(round(2 * hw / st))

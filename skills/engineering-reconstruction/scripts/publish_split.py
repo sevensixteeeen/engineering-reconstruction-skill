@@ -15,9 +15,12 @@ The rewrite is deterministic, so a re-publish after new commits is a fast-forwar
 published history itself was rewritten (e.g. a changed strip list).  The source repository is only read.
 
 Configuration (publish.json in the project folder; the folder that holds it is the project unless "subdir" is given):
-    {"branch": "my-project", "repo": "my-project-reconstruction", "description": "...",
-     "strip_paths": ["13_EXPORTS_STEP/", "14_EXPORTS_MESH/", "01_RESEARCH/sources/", ".venv/", ".cache/", "regen_logs/"],
-     "strip_globs": ["*/__pycache__/*", "*.pyc"], "max_mb": 50, "replace": {"some private string": "<redacted>"}}
+    {"repo": "my-project-reconstruction", "description": "...", "branch": "my-project",
+     "strip_paths": ["13_EXPORTS_STEP/", "14_EXPORTS_STL_3MF/", "01_RESEARCH/sources/", ".venv/", ".cache/", "regen_logs/"],
+     "strip_globs": ["*/__pycache__/*", "*.pyc"], "max_mb": 50, "replace": {"Old Display Name": "<author>"}}
+"branch" defaults to the current branch (set it in a monorepo where the project has its own branch); "max_mb" is MiB.
+"replace" is for NON-secret strings only - the config is committed.  A secret that reached the history must be revoked
+first; then remove it with --replace-file <file outside the repository> (lines 'literal==>new' or 'regex:...==>new').
 
 Needs git, git-filter-repo (pip / uv install git-filter-repo) and, for the noreply address and --push, the GitHub CLI
 logged in (gh auth login).
@@ -47,6 +50,19 @@ ALLOW_MARK = "publish-scan: allow"
 SENSITIVE_NAMES = re.compile(r"(^|/)(\.env(\..*)?|.*\.pem|.*\.key|id_rsa.*|id_ed25519.*|credentials.*\.json|settings\.local\.json|\.npmrc|\.pypirc|\.netrc)$", re.I)
 DEFAULT_STRIP = [".venv/", ".cache/", "regen_logs/"]
 DEFAULT_GLOBS = ["*/__pycache__/*", "*.pyc", "*/.venv/*", "*/.cache/*"]
+
+
+def path_variants(path):
+    """Every spelling of a local path that can end up in a text file: native, forward slashes, JSON-escaped, and for a
+    Windows drive path also Git-Bash / MSYS (/c/Users/...), WSL (/mnt/c/Users/...) and both cases of the drive letter."""
+    out = [path, path.replace("\\", "/"), path.replace("\\", "\\\\")]
+    m = re.match(r"^([A-Za-z]):[\\/](.*)$", path)
+    if m:
+        drive, rest = m.group(1), m.group(2).replace("\\", "/")
+        for d in (drive.lower(), drive.upper()):
+            out += [f"{d}:\\" + rest.replace("/", "\\"), f"{d}:/{rest}", f"{d}:\\\\" + rest.replace("/", "\\\\")]
+        out += [f"/{drive.lower()}/{rest}", f"/mnt/{drive.lower()}/{rest}", f"/{drive.upper()}/{rest}"]
+    return list(dict.fromkeys(out))
 
 
 def run(cmd, cwd=None, check=True, capture=True, stdin=None):
@@ -80,6 +96,8 @@ def main():
     ap.add_argument("--push", action="store_true", help="push after a successful verification")
     ap.add_argument("--force", action="store_true", help="force-push (only after a rewrite of the published history)")
     ap.add_argument("--create", choices=["public", "private"], help="create the GitHub repository if it does not exist")
+    ap.add_argument("--replace-file", help="extra git-filter-repo replacement lines ('literal==>new' or 'regex:...==>new'), "
+                    "kept OUTSIDE the repository - for strings that must not be written into publish.json")
     a = ap.parse_args()
 
     cfg_path = os.path.abspath(a.config)
@@ -92,8 +110,10 @@ def main():
     repo = a.repo or cfg.get("repo") or sys.exit("no repository name: set 'repo' in the config or pass --repo")
     strip_paths = list(dict.fromkeys(DEFAULT_STRIP + cfg.get("strip_paths", [])))
     strip_globs = list(dict.fromkeys(DEFAULT_GLOBS + cfg.get("strip_globs", [])))
-    max_mb = float(cfg.get("max_mb", 50))
+    max_mb = float(cfg.get("max_mb", 50))                    # MiB
     max_bytes = int(max_mb * 1024 * 1024)
+    if max_bytes < 1:
+        sys.exit("max_mb must be > 0")
 
     dirty = run(["git", "status", "--porcelain", "--", "."], cwd=project).stdout.strip()
     if dirty:
@@ -113,19 +133,19 @@ def main():
     else:
         print("[2] whole repository (subdir '.')")
 
-    print(f"[3] strip {strip_paths + strip_globs} and files > {max_mb:g} MB; replace local paths")
+    print(f"[3] strip {strip_paths + strip_globs} and files > {max_mb:g} MiB ({max_bytes} bytes); replace local paths")
     objs = run(["git", "rev-list", "--objects", "--all"], cwd=out).stdout
     r = run(["git", "cat-file", "--batch-check=%(objecttype) %(objectsize) %(rest)"], cwd=out, stdin=objs)
     for size, name in sorted({(int(b[1]), b[2]) for b in (l.split(" ", 2) for l in r.stdout.splitlines()) if b[0] == "blob" and len(b) > 2 and int(b[1]) > max_bytes}, reverse=True):
-        print(f"    stripped (> {max_mb:g} MB): {name} ({size / 1e6:.1f} MB) - keep it out of git, regenerate it or host it elsewhere")
+        print(f"    stripping (> {max_mb:g} MiB): {name} ({size / 2**20:.2f} MiB) - keep it out of git, regenerate it or host it elsewhere")
     home = os.path.expanduser("~")
-    repl = []
     pairs = [(project, "<project root>"), (top, "<repository root>"), (home, "~")]
-    for path, to in pairs:
-        for v in dict.fromkeys([path, path.replace("\\", "/"), path.replace("\\", "\\\\")]):
-            repl.append(f"{v}==>{to}")
-    for k, v in (cfg.get("replace") or {}).items():
-        repl.append(f"{k}==>{v}")
+    paths = {v: to for path, to in pairs for v in path_variants(path)}
+    # longest first ('/mnt/c/Users/x' before '/c/Users/x', which it contains); case-insensitive, because Windows paths are
+    repl = [f"regex:(?i){re.escape(v)}==>{to}" for v, to in sorted(paths.items(), key=lambda kv: -len(kv[0]))]
+    repl += [f"{k}==>{v}" for k, v in (cfg.get("replace") or {}).items()]
+    if a.replace_file:
+        repl += [ln.rstrip("\r\n") for ln in open(a.replace_file, encoding="utf-8") if ln.strip()]
     repl_file = os.path.join(work, "replace.txt")
     with open(repl_file, "w", encoding="utf-8") as fh:
         fh.write("\n".join(repl) + "\n")
@@ -134,7 +154,7 @@ def main():
         cmd += ["--path", p_]
     for g in strip_globs:
         cmd += ["--path-glob", g]
-    cmd += ["--strip-blobs-bigger-than", f"{int(max_mb)}M", "--replace-text", repl_file]
+    cmd += ["--strip-blobs-bigger-than", str(max_bytes), "--replace-text", repl_file]
     run(cmd, cwd=out)
 
     print("[4] commit e-mail")
@@ -161,7 +181,7 @@ def main():
     blobs = [(int(b[1]), b[2] if len(b) > 2 else "") for b in (l.split(" ", 2) for l in r.stdout.splitlines() if l.startswith("blob "))]
     big = [b for b in blobs if b[0] > max_bytes]
     if big:
-        problems.append(f"blobs > {max_mb:g} MB: {big[:5]}")
+        problems.append(f"blobs > {max_mb:g} MiB: {big[:5]}")
     paths = set(run(["git", "log", "--all", "--name-only", "--format="], cwd=out).stdout.split("\n")) - {""}
     bad = sorted(p_ for p_ in paths if any(p_ == s.rstrip("/") or p_.startswith(s if s.endswith("/") else s + "/") or p_ == s for s in strip_paths)
                  or re.search(r"(^|/)(\.venv|\.cache|__pycache__)/", p_) or SENSITIVE_NAMES.search(p_))
@@ -175,7 +195,7 @@ def main():
             hits.add(parts[1])
     if hits:
         problems.append(f"token / key patterns in: {sorted(hits)[:10]} (inspect; mark a documented pattern line with '{ALLOW_MARK}')")
-    for needle in dict.fromkeys([home, home.replace("\\", "/"), home.replace("\\", "\\\\")]):
+    for needle in path_variants(home):
         h = run(["git", "grep", "-I", "-l", "-i", "-F", needle, *revs, "--", "."], cwd=out, check=False).stdout.split()
         if h:
             problems.append(f"local path {needle!r} in: {sorted(set(x.split(':', 1)[1] for x in h))[:10]}")
@@ -189,7 +209,7 @@ def main():
     pack = re.search(r"size-pack: (.*)", run(["git", "count-objects", "-vH"], cwd=out).stdout).group(1)
     largest = sorted(blobs, reverse=True)[:3]
     print(f"    commits {len(revs)}, files in history {len(paths)}, files at HEAD {len([t for t in tree if t])}, pack {pack}")
-    print("    largest blobs: " + ", ".join(f"{s / 1e6:.2f} MB {n}" for s, n in largest))
+    print("    largest blobs: " + ", ".join(f"{s / 2**20:.2f} MiB {n}" for s, n in largest))
     if problems:
         print("VERIFICATION FAILED - nothing pushed:\n  " + "\n  ".join(problems))
         sys.exit(1)

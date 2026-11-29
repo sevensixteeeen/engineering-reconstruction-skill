@@ -23,4 +23,10 @@ Rules:
 
 ## Open items requiring a decision or later confirmation
 
-- (none yet) - each item: what is open, why it matters, the options with numbers, what would close it.
+Each item: what is open, why it matters, the options with numbers, what would close it.
+
+- **Acceptance criteria - user decides.** The criteria in `params.py` are provisional (EST) until the user chooses them.
+- **Licence of the published repository - user decides** before the first publish (e.g. MIT, CC-BY-4.0 for documents,
+  or none = all rights reserved). Add LICENSE at the project root.
+- **Runs the user could not be asked about** (unattended / headless work): choices made there are recorded as
+  "provisional - EST, pending the user's decision", never as the user's decision.

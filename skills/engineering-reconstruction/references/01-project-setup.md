@@ -4,7 +4,8 @@ Contents: folder skeleton · DECISIONS.md · PROGRESS.md · requirements and acc
 
 ## Folder skeleton
 
-Create it with `scripts/new_project.py` (never by hand, so every project looks the same):
+Create it with `scripts/new_project.py --git` (never by hand, so every project looks the same; `--git` initialises a
+standalone repository and does nothing inside an existing one), then the environment (SKILL.md stage 0):
 
 ```
 00_PROJECT_CONTROL/   EXECUTION_STRATEGY.md, DECISIONS.md, PROGRESS.md
@@ -17,7 +18,7 @@ Create it with `scripts/new_project.py` (never by hand, so every project looks t
 07_ENGINEERING_DRAWINGS/  08_SIMULATIONS/  09_ANIMATIONS/  10_BOM_AND_PROCUREMENT/
 11_MANUFACTURING_DOCUMENTATION/  12_FINAL_REPORT/
 13_EXPORTS_STEP/  14_EXPORTS_STL_3MF/   large exports - git-ignored, regenerated
-src/<package>/        params.py (single source of truth), CAD, analysis, FE, report
+src/<package>/        params.py (single source of truth), inputs.py (what each result depends on), CAD, FE, report
 tools/                regen_runner, interference_check, convergence_study, params_audit, publish_split, render_video
 stages.json           the regeneration chain;  publish.json  what the publish script strips
 ```
@@ -63,7 +64,10 @@ report stage GENERATES from the evidence records (never typed by hand). Use only
 | NOT ASSESSABLE | the method cannot separate good from bad with the available data - say what data would decide it |
 | OPEN | not evaluated, or the record is missing / failed / stale |
 
-"done" and "PASS" without a record are not statuses. `scripts/evidence.py` has `status()` that maps a record to these.
+"done", "PASS" and "NOT VERIFIED" are not statuses. `scripts/evidence.py` computes them: `status_of(ev, meets=...)` for
+a loaded record (missing / failed / stale -> OPEN, incomplete / unconverged / targeted -> UNVERIFIED, criterion missed ->
+PARTIAL) and `status(evaluated, meets, assessable, verified)` from booleans. Criteria themselves are decisions of the user,
+kept as tagged values in `params.py` and marked provisional until decided.
 
 ## Environment survey (stage 0)
 

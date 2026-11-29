@@ -24,7 +24,7 @@ from .evidence import stamp
 from .params import MATERIALS, P, ROOT
 
 OUT = os.path.join(ROOT, "08_SIMULATIONS", "fea")
-INPUTS = ["src/{{PACKAGE}}/params.py", "src/{{PACKAGE}}/cad.py", "src/{{PACKAGE}}/fe_case.py"]
+from .inputs import FE as INPUTS                  # the files this result depends on - listed once, in inputs.py
 
 
 def mesh_solid(shape, name, h_max, h_min, refine=()):
@@ -76,7 +76,7 @@ def mesh_solid(shape, name, h_max, h_min, refine=()):
     t[0, neg], t[1, neg] = t[1, neg].copy(), t[0, neg].copy()
     stats = dict(nodes=int(p.shape[1]), tets=int(t.shape[1]), sizes=sizes, quality=quality,
                  mean_edge_mm=G.mean_edge_length(p, t), volume_check=G.check_mesh_volume(float(np.abs(vol).sum() / 6), float(shape.volume)))
-    return MeshTet(p, t), stats
+    return MeshTet(np.ascontiguousarray(p), np.ascontiguousarray(t)), stats
 
 
 def von_mises(ib, u, lam, mu):
@@ -97,8 +97,19 @@ def resultant(ib, vec, order=2):
     return np.array([vec[ib.nodal_dofs[i]].sum() + (vec[ib.edge_dofs[i]].sum() if order == 2 else 0.0) for i in range(3)])
 
 
-def case_shaft_axial(h_max=6.0, h_min=1.0):
-    from skfem import Basis, ElementTetP2, ElementVector, FacetBasis, LinearForm, asm, condense, solve
+def solve_system(K, f, D, solver="direct"):
+    """Direct sparse solve, or PCG with a diagonal preconditioner.  Memory, measured on P2 tetrahedra on a laptop: direct
+    3.5 GB at 21k tets / 109k dof, PCG ~1 GB at 10k tets - size the mesh and the solver to the free RAM (07-heavy-jobs)."""
+    from skfem import condense, solve
+    Kc, fc, xc, Ic = condense(K, f, D=D)
+    if solver == "pcg":
+        from skfem.utils import build_pc_diag, solver_iter_pcg
+        return solve(Kc, fc, xc, Ic, solver=solver_iter_pcg(M=build_pc_diag(Kc), rtol=1e-10, maxiter=20000))
+    return solve(Kc, fc, xc, Ic)
+
+
+def case_shaft_axial(h_max=6.0, h_min=1.0, solver="direct"):
+    from skfem import Basis, ElementTetP2, ElementVector, FacetBasis, LinearForm, asm
     from skfem.models.elasticity import lame_parameters, linear_elasticity
     mt = MATERIALS["steel_42CrMo4_QT"]
     shape = cad.shaft()
@@ -128,7 +139,7 @@ def case_shaft_axial(h_max=6.0, h_min=1.0):
 
     K = asm(linear_elasticity(lam, mu), ib)
     D = ib.get_dofs(fixed).all()
-    u = solve(*condense(K, f, D=D))
+    u = solve_system(K, f, D, solver)
     reaction = resultant(ib, K @ u - f)               # non-zero only at the fixed dofs
     guards["equilibrium"] = G.check_force(-reaction, applied, rel_tol=1e-6, side_tol=1e-6, label="support reaction vs applied load")
 
@@ -144,7 +155,7 @@ def case_shaft_axial(h_max=6.0, h_min=1.0):
     labels = G.flag_peak(cent[:, i_pk], [("the fully fixed end face (clamp restrains the Poisson contraction)",
                                           [x0, cent[1, i_pk], cent[2, i_pk]], 2 * h_max)])
     rec = dict(
-        method="linear elastic FE, gmsh tetrahedra, scikit-fem P2, direct solve",
+        method=f"linear elastic FE, gmsh tetrahedra, scikit-fem P2, {solver} solve",
         inputs=dict(design_load_n=(P.design_load_n, "EST"), shaft_dia=(P.shaft_dia, "CALC"), material=dict(mt)),
         mesh=mesh,
         boundary_conditions="end face x_min fully fixed (all components); uniform pressure F / A on end face x_max. "

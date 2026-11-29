@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 
 from .params import ROOT
 
@@ -35,7 +36,8 @@ def cached(name, builder, files=()):
     if not shape.is_valid:
         raise RuntimeError(f"{name}: builder returned an invalid solid - not cached")
     export_brep(shape, path)
-    for f in os.listdir(CACHE):                       # drop older versions of this solid
-        if f.startswith(name + "_") and f.endswith(".brep") and os.path.join(CACHE, f) != path:
+    old = re.compile(re.escape(name) + r"_[0-9a-f]{12}\.brep$")      # exactly this name: 'piston' must not delete 'piston_pin_*'
+    for f in os.listdir(CACHE):                                      # drop older versions of this solid
+        if old.match(f) and os.path.join(CACHE, f) != path:
             os.remove(os.path.join(CACHE, f))
     return shape

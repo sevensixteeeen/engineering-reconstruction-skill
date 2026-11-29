@@ -32,6 +32,11 @@ class FECheckError(RuntimeError):
     """A load-model / mesh guard failed: the case must not be reported as a result."""
 
 
+def _pct(x):
+    """A limit as a percentage with the digits it needs: 0.03 -> '3%', 0.005 -> '0.5%', 1e-6 -> '0.0001%'."""
+    return f"{x * 100:.3g}%"
+
+
 def _fail(bad, label):
     if bad:
         raise FECheckError(f"{label}: " + "; ".join(bad))
@@ -50,9 +55,9 @@ def check_force(applied, expected, rel_tol=0.03, side_tol=0.01, label="load"):
                rel_tol=rel_tol, side_tol=side_tol)
     bad = []
     if abs(chk["along_dev"]) > rel_tol:
-        bad.append(f"applied {along:.1f} N along the expected direction vs {em:.1f} N ({chk['along_dev']:+.1%}, limit {rel_tol:.0%})")
+        bad.append(f"applied {along:.1f} N along the expected direction vs {em:.1f} N ({chk['along_dev']:+.1%}, limit {_pct(rel_tol)})")
     if chk["side_frac"] > side_tol:
-        bad.append(f"side component {side:.1f} N = {chk['side_frac']:.2%} of the load (limit {side_tol:.0%})")
+        bad.append(f"side component {side:.1f} N = {chk['side_frac']:.2%} of the load (limit {_pct(side_tol)})")
     _fail(bad, label)
     return chk
 
@@ -61,7 +66,7 @@ def check_heat(applied_W, target_W, rel_tol=0.03, label="heat input"):
     """The heat the boundary condition applies (flux x selected area) against the heat it should apply.  Check the
     APPLIED heat: with convective (Robin) conditions the solved heat legitimately differs - that is a result."""
     dev = applied_W / target_W - 1.0
-    _fail([f"{applied_W:.1f} W vs {target_W:.1f} W ({dev:+.1%}, limit {rel_tol:.0%})"] if abs(dev) > rel_tol else [], label)
+    _fail([f"{applied_W:.1f} W vs {target_W:.1f} W ({dev:+.1%}, limit {_pct(rel_tol)})"] if abs(dev) > rel_tol else [], label)
     return dict(applied_W=applied_W, target_W=target_W, dev=dev, rel_tol=rel_tol)
 
 
@@ -69,7 +74,7 @@ def check_energy_balance(heat_in_W, heat_out_W, rel_tol=1e-3, label="energy bala
     """Steady thermal: heat in + heat out (signed, out negative) must close.  A slice that receives only part of its heat
     (wrong face set) fails here."""
     err = (heat_in_W + heat_out_W) / heat_in_W
-    _fail([f"in {heat_in_W:.1f} W, out {heat_out_W:.1f} W, error {err:+.3%} (limit {rel_tol:.3%})"] if abs(err) > rel_tol else [], label)
+    _fail([f"in {heat_in_W:.1f} W, out {heat_out_W:.1f} W, error {err:+.3%} (limit {_pct(rel_tol)})"] if abs(err) > rel_tol else [], label)
     return dict(heat_in_W=heat_in_W, heat_out_W=heat_out_W, error=err)
 
 
@@ -112,9 +117,9 @@ def check_supports(points_xyz, reactions, load, node_max_frac=0.01, sum_max_frac
     s.update(node_max_frac=s["node_max_N"] / load, resultant_frac=float(np.linalg.norm(s["resultant_N"])) / load)
     bad = []
     if s["node_max_frac"] > node_max_frac:
-        bad.append(f"a support node carries {s['node_max_N']:.1f} N = {s['node_max_frac']:.2%} of the load (limit {node_max_frac:.0%})")
+        bad.append(f"a support node carries {s['node_max_N']:.1f} N = {s['node_max_frac']:.2%} of the load (limit {_pct(node_max_frac)})")
     if s["resultant_frac"] > sum_max_frac:
-        bad.append(f"summed reaction {s['resultant_frac']:.2%} of the load (limit {sum_max_frac:.0%})")
+        bad.append(f"summed reaction {s['resultant_frac']:.2%} of the load (limit {_pct(sum_max_frac)})")
     _fail(bad, label)
     return s
 
@@ -133,7 +138,7 @@ def check_mesh_volume(mesh_mm3, cad_mm3, rel_tol=0.03, label="mesh volume"):
     Straight-sided tetrahedra under-fill curved faces (a 6 mm mesh of a 30 mm cylinder: -2.0 %), so the default limit is
     3 %; a dropped region is usually far more.  Tighten it for fine meshes rather than loosening it for coarse ones."""
     dev = mesh_mm3 / cad_mm3 - 1.0
-    _fail([f"mesh {mesh_mm3:.1f} mm3 vs CAD {cad_mm3:.1f} mm3 ({dev:+.2%}, limit {rel_tol:.0%})"] if abs(dev) > rel_tol else [], label)
+    _fail([f"mesh {mesh_mm3:.1f} mm3 vs CAD {cad_mm3:.1f} mm3 ({dev:+.2%}, limit {_pct(rel_tol)})"] if abs(dev) > rel_tol else [], label)
     return dict(mesh_mm3=mesh_mm3, cad_mm3=cad_mm3, dev=dev)
 
 
@@ -141,7 +146,7 @@ def check_hand_calc(fe_value, hand_value, rel_tol=0.05, label="hand calculation"
     """FE against a hand calculation where one exists (nominal stress away from notches, a deflection, a heat flow).  A
     disagreement means loads, supports, units or the selection are wrong - not that the hand calculation is too simple."""
     dev = fe_value / hand_value - 1.0
-    _fail([f"FE {fe_value:.4g} vs hand {hand_value:.4g} ({dev:+.1%}, limit {rel_tol:.0%}) - check loads, supports, units"]
+    _fail([f"FE {fe_value:.4g} vs hand {hand_value:.4g} ({dev:+.1%}, limit {_pct(rel_tol)}) - check loads, supports, units"]
           if abs(dev) > rel_tol else [], label)
     return dict(fe=fe_value, hand=hand_value, dev=dev)
 
@@ -188,7 +193,9 @@ def flag_peak(peak_xyz, hazards):
 def run_cases(cases, out_dir, names=None, inputs_digest=None):
     """Run FE cases by name.  Each case function returns a JSON-serialisable record (inputs, mesh, BCs as text, guards,
     results, limitations).  On success: <case>.json (with status 'valid'), any <case>_FAILED.json removed.  On any
-    exception: <case>_FAILED.json, an older <case>.json renamed to <case>.stale.json, and exit code 1 at the end."""
+    exception: <case>_FAILED.json, an older <case>.json renamed to <case>.stale.json, and exit code 1 at the end.  The
+    next valid run removes both.  The template .gitignore ignores *.stale.json; a _FAILED record is the current truth
+    and is committed like a result."""
     os.makedirs(out_dir, exist_ok=True)
     failed = []
     for name in names or list(cases):
@@ -201,8 +208,9 @@ def run_cases(cases, out_dir, names=None, inputs_digest=None):
                 rec["inputs_digest"] = inputs_digest
             with open(ok_path, "w", encoding="utf-8") as fh:
                 json.dump(rec, fh, indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
-            if os.path.exists(bad_path):
-                os.remove(bad_path)
+            for old in (bad_path, os.path.join(out_dir, name + ".stale.json")):   # superseded by this valid run
+                if os.path.exists(old):
+                    os.remove(old)
             print(f"{name}: valid ({rec['seconds']} s)", flush=True)
         except Exception as e:
             traceback.print_exc()

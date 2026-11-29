@@ -17,6 +17,15 @@ Contents: commits · large files · monorepos · the publish script · what the 
 - Once a large file is in a commit, ignoring it later does not remove it from history: the publish script strips it from
   the published history, but the local history still carries it.
 - Commit small generated evidence (JSON records, reports, PNG views, drawings) - they are what a reader checks.
+- STEP files carry a time stamp in their header, so every regeneration changes every STEP file. Commit component STEP
+  only at milestones (or keep BREP + regeneration as the record); the template `.gitattributes` marks them `-diff`.
+- The template `.gitattributes` stores text with LF on every platform (no CRLF churn or warnings on Windows).
+
+## Licence
+
+Choosing the licence is the owner's decision; record it in DECISIONS.md and add LICENSE at the project root before the
+first publish. Code (MIT, Apache-2.0) and documents / models (CC-BY-4.0) may differ. No LICENSE means all rights
+reserved - say so if that is the choice. The publish script warns when LICENSE is missing.
 
 ## Monorepos: scoped commits
 
@@ -40,11 +49,17 @@ python tools/publish_split.py publish.json --push --create public   # first publ
 python tools/publish_split.py publish.json --push                   # later re-publish (fast-forward)
 ```
 
-Steps: fresh clone of the branch -> keep only the project folder with its history (`git filter-repo
---subdirectory-filter`) -> strip configured paths (exports, `01_RESEARCH/sources/`, environments, caches, logs) and every
-blob larger than `max_mb` (listed as it strips them) -> replace local absolute paths (project, repository, home folder)
-and configured strings in every commit -> rewrite all commit e-mails to the GitHub noreply address of the logged-in `gh`
-account -> verify -> push only with `--push`.
+Steps: fresh clone of the branch (`branch` in publish.json; default: the current branch - set it in a monorepo) -> keep
+only the project folder with its history (`git filter-repo --subdirectory-filter`) -> strip configured paths (exports,
+`01_RESEARCH/sources/`, environments, caches, logs) and every blob larger than `max_mb` MiB (listed as it strips them) ->
+replace local absolute paths (project, repository, home folder - in every spelling: `C:\Users\x`, `C:/Users/x`,
+JSON-escaped, Git-Bash `/c/Users/x`, WSL `/mnt/c/Users/x`, any letter case) and configured strings in every commit ->
+rewrite all commit e-mails to the GitHub noreply address of the logged-in `gh` account -> verify -> push only with
+`--push`. The commit author NAME is kept; add a `replace` / mailmap entry if it should not be published.
+
+`replace` in publish.json is for non-secret strings only - the config is committed. A secret that reached the history
+must be **revoked first** (assume it is leaked); then remove it with `--replace-file <file outside the repository>`
+(lines `literal==>new` or `regex:...==>new`).
 
 Verification refuses (exit 1, nothing pushed) on: any blob > `max_mb`; any stripped path or sensitive file name (`.env`,
 keys, credentials, `settings.local.json`) anywhere in history; any token / key pattern in any revision (lines carrying
@@ -71,3 +86,6 @@ noreply address and the push.
   replacement and the home-path check caught this class of leak, and the generator was fixed.
 - **Committed history only.** Uncommitted work is listed as a note and not published - a publish never ships something
   that is not in a commit.
+- **A path spelling the check did not know.** In the fresh-session test of this skill, a committed log line with the
+  Git-Bash form of the home folder (`/c/Users/<name>/...`) passed the first version of the verifier, which knew only the
+  Windows spellings. The script now replaces and checks every spelling, case-insensitively.
