@@ -1,0 +1,13 @@
+{
+  "env": {"PYTHONPATH": "src"},
+  "logs": "regen_logs",
+  "stages": [
+    {"name": "params_audit", "args": ["tools/params_audit.py", "{{PACKAGE}}.params", "--src", "src/{{PACKAGE}}"]},
+    {"name": "cad", "args": ["-m", "{{PACKAGE}}.cad"], "min_free_gb": 1.5},
+    {"name": "interference", "args": ["tools/interference_check.py", "{{PACKAGE}}.model", "--static", "--kinematic", "--workers", "1",
+                                      "--out", "06_ASSEMBLIES/interference_report.json",
+                                      "--stamp-inputs", "src/{{PACKAGE}}/params.py", "src/{{PACKAGE}}/cad.py", "src/{{PACKAGE}}/model.py"], "min_free_gb": 1.5},
+    {"name": "fe", "args": ["-m", "{{PACKAGE}}.fe_case"], "min_free_gb": 2},
+    {"name": "report", "args": ["-m", "{{PACKAGE}}.report"]}
+  ]
+}

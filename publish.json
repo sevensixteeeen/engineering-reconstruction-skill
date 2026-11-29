@@ -1,0 +1,8 @@
+{
+  "branch": "engineering-reconstruction-skill",
+  "repo": "engineering-reconstruction-skill",
+  "description": "Claude Code skill: honest, engineering-grade digital reconstructions of mechanical systems from public data (code-CAD, interference checks, guarded FE, regeneration on a normal PC, evidence-checked reports, safe publishing).",
+  "strip_paths": [".venv/", ".cache/", "scratch/", "regen_logs/"],
+  "strip_globs": ["*/__pycache__/*", "*.pyc"],
+  "max_mb": 50
+}

@@ -1,0 +1,10 @@
+{
+  "name": "engineering-reconstruction",
+  "displayName": "Engineering reconstruction",
+  "description": "Method, templates and tools for honest, engineering-grade digital reconstructions of mechanical systems from public data: parametric code-CAD, interference checks, guarded FE with mesh convergence, regeneration on a consumer PC, evidence-checked reports and safe GitHub publishing.",
+  "author": { "name": "sevensixteeeen", "url": "https://github.com/sevensixteeeen" },
+  "homepage": "https://github.com/sevensixteeeen/engineering-reconstruction-skill",
+  "repository": "https://github.com/sevensixteeeen/engineering-reconstruction-skill",
+  "license": "MIT",
+  "keywords": ["cad", "build123d", "fea", "gmsh", "scikit-fem", "reverse-engineering", "mechanical-engineering", "interference-check", "mesh-convergence"]
+}

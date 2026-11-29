@@ -1,0 +1,73 @@
+# 08 Git and publishing
+
+Contents: commits · large files · monorepos · the publish script · what the checks catch · case studies
+
+## Commits
+
+- **Commit (and tag at milestones) before a change** - before a geometry change, before a long run, before a publish.
+  The tag is the rollback point and the baseline for comparisons ("before D-041": tag `pre-D041`).
+- One decision per commit where possible; the message names it ("feat(proj): D-048 semicircular relief groove").
+- Commit the result records with the code that produced them; the record's provenance then points at a real commit.
+- Ask before committing in someone else's repository layout, and never commit their unrelated changes.
+
+## Large and generated files
+
+- Keep large generated exports (STEP assemblies, STL / 3MF sets, videos at full resolution, caches, logs) **out of git**:
+  `.gitignore` them from the first commit and regenerate them. GitHub refuses files over 100 MB and warns above 50 MB.
+- Once a large file is in a commit, ignoring it later does not remove it from history: the publish script strips it from
+  the published history, but the local history still carries it.
+- Commit small generated evidence (JSON records, reports, PNG views, drawings) - they are what a reader checks.
+
+## Monorepos: scoped commits
+
+When the project lives in a larger repository with unrelated work in progress:
+
+```
+git switch -c <project-branch>                 # keeps the index and working tree as they are
+git add <project-folder>
+git commit -m "..." -- <project-folder>        # commits ONLY that path; other staged changes stay staged
+git show --stat HEAD                           # verify: only files under <project-folder>
+git diff --cached --name-only                  # verify: the other staged entries are still there
+```
+
+## The publish script (`scripts/publish_split.py`)
+
+Publishes the **committed** history of one branch (never the working tree) as its own repository:
+
+```
+python tools/publish_split.py publish.json                          # dry run: build + verify, prints the folder
+python tools/publish_split.py publish.json --push --create public   # first publish - only after the owner says so
+python tools/publish_split.py publish.json --push                   # later re-publish (fast-forward)
+```
+
+Steps: fresh clone of the branch -> keep only the project folder with its history (`git filter-repo
+--subdirectory-filter`) -> strip configured paths (exports, `01_RESEARCH/sources/`, environments, caches, logs) and every
+blob larger than `max_mb` (listed as it strips them) -> replace local absolute paths (project, repository, home folder)
+and configured strings in every commit -> rewrite all commit e-mails to the GitHub noreply address of the logged-in `gh`
+account -> verify -> push only with `--push`.
+
+Verification refuses (exit 1, nothing pushed) on: any blob > `max_mb`; any stripped path or sensitive file name (`.env`,
+keys, credentials, `settings.local.json`) anywhere in history; any token / key pattern in any revision (lines carrying
+the marker `publish-scan: allow` are skipped - use it only for documentation that must show a pattern); the home path in
+any revision; any other e-mail left. It warns if README.md or LICENSE is missing.
+
+The rewrite is deterministic, so re-publishing after new commits is a fast-forward push; `--force` only after changing the
+strip list (a rewrite of the published history) - and only with the owner's agreement.
+
+**Always run the dry run first, show the user the summary (commits, files, largest blobs, "verification passed"), and
+ask before `--push`.** Creating a public repository is an outward-facing, hard-to-undo step.
+
+Requirements: git, `git-filter-repo` (pip / uv) in the interpreter that runs the script, and `gh auth login` for the
+noreply address and the push.
+
+## Case studies (worked example: the W16 reconstruction)
+
+- **Exports inside an old commit.** The STEP / STL export folders were git-ignored after a milestone, but they were still
+  inside that milestone commit (the master STEP alone was 186.6 MB). The first publish needed the strip step for the whole
+  history.
+- **A third-party document.** A manufacturer training document and its text extract sat in `01_RESEARCH/sources/`; the
+  folder is git-ignored, stripped from history, and the document is cited in the research log.
+- **A local path in a generated file.** The HTML report carried a local `<base href>` with the home folder; the path
+  replacement and the home-path check caught this class of leak, and the generator was fixed.
+- **Committed history only.** Uncommitted work is listed as a note and not published - a publish never ships something
+  that is not in a commit.

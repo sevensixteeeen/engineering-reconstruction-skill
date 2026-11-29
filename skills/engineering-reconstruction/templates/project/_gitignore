@@ -1,0 +1,25 @@
+.venv/
+__pycache__/
+*.pyc
+.cache/
+
+# large generated exports - regenerate them (tools/regen_runner.py stages.json)
+13_EXPORTS_STEP/
+14_EXPORTS_STL_3MF/
+06_ASSEMBLIES/step/
+
+# logs of regeneration runs
+regen_logs*/
+regen_logs*.log
+
+# previews and scratch output
+09_ANIMATIONS/preview/
+scratch/
+
+# third-party source documents - consulted locally, cited in 01_RESEARCH/RESEARCH_LOG.md, never published
+01_RESEARCH/sources/
+
+# secrets never belong in a project folder
+.env
+*.pem
+*.key

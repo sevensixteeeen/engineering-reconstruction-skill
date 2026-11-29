@@ -1,0 +1,14 @@
+{
+  "name": "engineering-reconstruction-skill",
+  "description": "Engineering reconstruction skill for Claude Code",
+  "owner": { "name": "sevensixteeeen", "url": "https://github.com/sevensixteeeen" },
+  "plugins": [
+    {
+      "name": "engineering-reconstruction",
+      "source": "./",
+      "description": "Honest, engineering-grade digital reconstructions of mechanical systems from public data: code-CAD, interference checks, guarded FE, regeneration, reports, publishing.",
+      "category": "engineering",
+      "tags": ["cad", "fea", "mechanical-engineering"]
+    }
+  ]
+}

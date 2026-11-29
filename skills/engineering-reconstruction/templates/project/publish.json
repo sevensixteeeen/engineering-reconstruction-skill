@@ -1,0 +1,8 @@
+{
+  "branch": "{{PACKAGE}}",
+  "repo": "{{PACKAGE}}-reconstruction",
+  "description": "Independent concept-level engineering reconstruction of {{SYSTEM}} from public data (parametric CAD, checks, FE). Not manufacturer data.",
+  "strip_paths": ["13_EXPORTS_STEP/", "14_EXPORTS_STL_3MF/", "06_ASSEMBLIES/step/", "01_RESEARCH/sources/", ".venv/", ".cache/", "regen_logs/", "scratch/"],
+  "strip_globs": ["*/__pycache__/*", "*.pyc", "regen_logs*"],
+  "max_mb": 50
+}

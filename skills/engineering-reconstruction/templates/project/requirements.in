@@ -1,0 +1,12 @@
+# pin the resolved versions into requirements.txt (pip-compile / uv pip compile) and commit both
+build123d          # code-CAD (OpenCascade)
+gmsh               # meshing
+scikit-fem         # FE
+numpy
+scipy
+psutil             # RAM checks in tools/regen_runner.py and tools/interference_check.py
+git-filter-repo    # tools/publish_split.py
+# optional
+pyvista            # views and videos (tools/render_video.py)
+imageio
+imageio-ffmpeg
