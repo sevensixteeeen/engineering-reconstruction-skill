@@ -4,6 +4,7 @@ generic publish script (split, strip, rewrite, verify; push only with --push).  
     python tools/publish_github.py                          # dry run: build + verify, prints the folder
     python tools/publish_github.py --push --create public   # first publish
     python tools/publish_github.py --push                   # later: fast-forward
+    (any publish_split.py option works here too, e.g. --author-name <handle>)
 """
 import os
 import runpy

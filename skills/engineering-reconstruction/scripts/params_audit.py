@@ -33,7 +33,7 @@ def research_ids(path):
     return set(re.findall(r"^\|\s*(S\d+)\s*\|", text, re.M)) | set(re.findall(r"^#+\s*(S\d+)\b", text, re.M))
 
 
-SETTING_KW = re.compile(r"tol|eps|frac|limit|quality|rel_|abs_|gap|factor|size|step|pad|budget|timeout", re.I)
+SETTING_KW = re.compile(r"tol|eps|frac|limit|quality|rel_|abs_|gap|factor|size|step|pad|budget|timeout|iter", re.I)
 SKIP_FILES = {"fe_guards.py", "evidence.py", "cache.py"}       # generic helpers copied from the skill
 
 

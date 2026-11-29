@@ -55,7 +55,9 @@ only the project folder with its history (`git filter-repo --subdirectory-filter
 replace local absolute paths (project, repository, home folder - in every spelling: `C:\Users\x`, `C:/Users/x`,
 JSON-escaped, Git-Bash `/c/Users/x`, WSL `/mnt/c/Users/x`, any letter case) and configured strings in every commit ->
 rewrite all commit e-mails to the GitHub noreply address of the logged-in `gh` account -> verify -> push only with
-`--push`. The commit author NAME is kept; add a `replace` / mailmap entry if it should not be published.
+`--push`. The commit author / committer NAME is kept as committed unless `author_name` (publish.json) or
+`--author-name` is given - whether a real name or a handle appears on the public commits is the owner's decision; ask.
+(`replace` rewrites file contents only, never commit metadata.)
 
 `replace` in publish.json is for non-secret strings only - the config is committed. A secret that reached the history
 must be **revoked first** (assume it is leaked); then remove it with `--replace-file <file outside the repository>`

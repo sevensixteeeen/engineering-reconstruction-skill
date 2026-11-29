@@ -18,7 +18,8 @@ Configuration (publish.json in the project folder; the folder that holds it is t
     {"repo": "my-project-reconstruction", "description": "...", "branch": "my-project",
      "strip_paths": ["13_EXPORTS_STEP/", "14_EXPORTS_STL_3MF/", "01_RESEARCH/sources/", ".venv/", ".cache/", "regen_logs/"],
      "strip_globs": ["*/__pycache__/*", "*.pyc"], "max_mb": 50, "replace": {"Old Display Name": "<author>"}}
-"branch" defaults to the current branch (set it in a monorepo where the project has its own branch); "max_mb" is MiB.
+"branch" defaults to the current branch (set it in a monorepo where the project has its own branch); "max_mb" is MiB;
+"author_name" (or --author-name) rewrites the author / committer name of every commit - otherwise names are kept.
 "replace" is for NON-secret strings only - the config is committed.  A secret that reached the history must be revoked
 first; then remove it with --replace-file <file outside the repository> (lines 'literal==>new' or 'regex:...==>new').
 
@@ -96,6 +97,8 @@ def main():
     ap.add_argument("--push", action="store_true", help="push after a successful verification")
     ap.add_argument("--force", action="store_true", help="force-push (only after a rewrite of the published history)")
     ap.add_argument("--create", choices=["public", "private"], help="create the GitHub repository if it does not exist")
+    ap.add_argument("--author-name", help="author / committer name for every published commit (default: config "
+                    "'author_name', else the names are kept as committed)")
     ap.add_argument("--replace-file", help="extra git-filter-repo replacement lines ('literal==>new' or 'regex:...==>new'), "
                     "kept OUTSIDE the repository - for strings that must not be written into publish.json")
     a = ap.parse_args()
@@ -157,7 +160,8 @@ def main():
     cmd += ["--strip-blobs-bigger-than", str(max_bytes), "--replace-text", repl_file]
     run(cmd, cwd=out)
 
-    print("[4] commit e-mail")
+    author = a.author_name or cfg.get("author_name")
+    print("[4] commit e-mail" + (f" and author name ({author})" if author else " (author names kept - set author_name to change them)"))
     email, login = a.email, None
     if not email or a.push:
         u = json.loads(gh("api", "user").stdout)
@@ -168,7 +172,7 @@ def main():
     with open(mm, "w", encoding="utf-8") as fh:
         for n in sorted(names):
             m = re.match(r"(.*) <(.*)>", n)
-            fh.write(f"{m.group(1)} <{email}> <{m.group(2)}>\n")
+            fh.write(f"{author or m.group(1)} <{email}> {m.group(1)} <{m.group(2)}>\n")
     run(fr + ["--force", "--mailmap", mm], cwd=out)
     shutil.rmtree(work, ignore_errors=True)
     run(["git", "branch", "-M", "main"], cwd=out)
